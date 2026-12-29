@@ -1,0 +1,426 @@
+package com.example.infinityrtp;
+
+import org.bukkit.ChatColor;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.java.JavaPlugin;
+
+public final class InfinityCastleRTP extends JavaPlugin implements CommandExecutor {
+
+    private RTPManager rtpManager;
+    private RTPGui rtpGui;
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+
+        this.rtpManager = new RTPManager(this);
+        this.rtpGui = new RTPGui(this, rtpManager);
+
+        getServer().getPluginManager().registerEvents(rtpGui, this);
+
+        if (getCommand("rtp") != null) {
+            getCommand("rtp").setExecutor(this);
+        }
+
+        getLogger().info("InfinityCastleRTP enabled successfully!");
+    }
+
+    @Override
+    public void onDisable() {
+        getLogger().info("InfinityCastleRTP disabled.");
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(ChatColor.RED + "Only players can use this command.");
+            return true;
+        }
+
+        if (!player.hasPermission("infinityrtp.use")) {
+            player.sendMessage(ChatColor.RED + "You do not have permission to use RTP.");
+            return true;
+        }
+
+        rtpGui.open(player);
+        return true;
+    }
+
+    public RTPManager getRtpManager() {
+        return rtpManager;
+    }
+}
+
+---
+
+File 2: RTPGui.java
+
+Save to: src/main/java/com/example/infinityrtp/RTPGui.java
+
+package com.example.infinityrtp;
+
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.Material;
+import org.bukkit.Sound;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class RTPGui implements Listener {
+
+    private final InfinityCastleRTP plugin;
+    private final RTPManager manager;
+    public static final String TITLE = ChatColor.translateAlternateColorCodes('&', "&8✦ &b&lRTP &3Random Teleport &8✦");
+
+    public RTPGui(InfinityCastleRTP plugin, RTPManager manager) {
+        this.plugin = plugin;
+        this.manager = manager;
+    }
+
+    public void open(Player player) {
+        Inventory inv = Bukkit.createInventory(null, 27, TITLE);
+
+        // Border: alternating black and cyan stained glass
+        ItemStack blackGlass = createItem(Material.BLACK_STAINED_GLASS_PANE, " ", null);
+        ItemStack cyanGlass = createItem(Material.CYAN_STAINED_GLASS_PANE, " ", null);
+
+        for (int i = 0; i < 27; i++) {
+            inv.setItem(i, (i % 2 == 0) ? blackGlass : cyanGlass);
+        }
+
+        // Slot 11: Overworld Gate
+        ConfigurationSection owSec = plugin.getConfig().getConfigurationSection("worlds.overworld");
+        if (owSec != null && owSec.getBoolean("enabled", true)) {
+            String matName = owSec.getString("icon", "GRASS_BLOCK");
+            Material mat = Material.matchMaterial(matName != null ? matName : "GRASS_BLOCK");
+            if (mat == null) mat = Material.GRASS_BLOCK;
+
+            inv.setItem(11, createItem(
+                    mat,
+                    owSec.getString("display-name", "&a&lOverworld Gate"),
+                    owSec.getStringList("lore")
+            ));
+        }
+
+        // Slot 13: Status / Info Star
+        long remaining = manager.getCooldownRemaining(player);
+        List<String> infoLore = new ArrayList<>();
+        infoLore.add(color("&7Demon Slayer style falling animation."));
+        infoLore.add(color("&7Safe location scanning enabled."));
+        infoLore.add("");
+        if (remaining > 0 && !player.hasPermission("infinityrtp.bypass")) {
+            infoLore.add(color("&cStatus: Cooldown (" + remaining + "s)"));
+        } else {
+            infoLore.add(color("&aStatus: Ready to Teleport!"));
+        }
+
+        inv.setItem(13, createItem(Material.NETHER_STAR, "&b✦ &lTeleport Status &b✦", infoLore));
+
+        // Slot 15: Nether Gate
+        ConfigurationSection netherSec = plugin.getConfig().getConfigurationSection("worlds.nether");
+        if (netherSec != null && netherSec.getBoolean("enabled", true)) {
+            String matName = netherSec.getString("icon", "NETHERRACK");
+            Material mat = Material.matchMaterial(matName != null ? matName : "NETHERRACK");
+            if (mat == null) mat = Material.NETHERRACK;
+
+            inv.setItem(15, createItem(
+                    mat,
+                    netherSec.getString("display-name", "&c&lNether Gate"),
+                    netherSec.getStringList("lore")
+            ));
+        }
+
+        player.openInventory(inv);
+        player.playSound(player.getLocation(), Sound.BLOCK_WOODEN_DOOR_OPEN, 1.0f, 1.2f);
+    }
+
+    @EventHandler
+    public void onClick(InventoryClickEvent event) {
+        if (!event.getView().getTitle().equals(TITLE)) return;
+        event.setCancelled(true);
+
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        int slot = event.getRawSlot();
+
+        if (slot == 11) {
+            player.closeInventory();
+            String worldName = plugin.getConfig().getString("worlds.overworld.world-name", "world");
+            manager.startRTP(player, worldName != null ? worldName : "world");
+        } else if (slot == 15) {
+            player.closeInventory();
+            String worldName = plugin.getConfig().getString("worlds.nether.world-name", "world_nether");
+            manager.startRTP(player, worldName != null ? worldName : "world_nether");
+        }
+    }
+
+    private ItemStack createItem(Material mat, String name, List<String> lore) {
+        ItemStack item = new ItemStack(mat);
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(color(name));
+            if (lore != null && !lore.isEmpty()) {
+                List<String> colored = new ArrayList<>();
+                for (String line : lore) {
+                    colored.add(color(line));
+                }
+                meta.setLore(colored);
+            }
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private String color(String text) {
+        return ChatColor.translateAlternateColorCodes('&', text);
+    }
+}
+
+---
+
+File 3: RTPManager.java
+
+Save to: src/main/java/com/example/infinityrtp/RTPManager.java
+
+package com.example.infinityrtp;
+
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Sound;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Player;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+
+public class RTPManager {
+
+    private final InfinityCastleRTP plugin;
+    private final Map<UUID, Long> cooldowns = new HashMap<>();
+
+    public RTPManager(InfinityCastleRTP plugin) {
+        this.plugin = plugin;
+    }
+
+    public long getCooldownRemaining(Player player) {
+        if (player.hasPermission("infinityrtp.bypass")) return 0;
+        long last = cooldowns.getOrDefault(player.getUniqueId(), 0L);
+        long cdMillis = plugin.getConfig().getLong("cooldown-seconds", 30) * 1000L;
+        long diff = (last + cdMillis) - System.currentTimeMillis();
+        return diff > 0 ? (diff / 1000) + 1 : 0;
+    }
+
+    public void startRTP(Player player, String worldName) {
+        long remaining = getCooldownRemaining(player);
+        if (remaining > 0) {
+            player.sendMessage(ChatColor.RED + "Please wait " + remaining + " seconds before using RTP again.");
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
+            return;
+        }
+
+        World targetWorld = Bukkit.getWorld(worldName);
+        if (targetWorld == null) {
+            player.sendMessage(ChatColor.RED + "World '" + worldName + "' not found on server.");
+            return;
+        }
+
+        player.sendMessage(ChatColor.AQUA + "✦ Searching for a safe location...");
+        Location targetLoc = findSafeLocation(targetWorld);
+
+        if (targetLoc == null) {
+            player.sendMessage(ChatColor.RED + "Could not find a safe spot after 30 attempts. Try again.");
+            return;
+        }
+
+        cooldowns.put(player.getUniqueId(), System.currentTimeMillis());
+
+        // Launch the Demon Slayer animated fall sequence
+        new RTPAnimation(plugin, player, targetLoc).runAnimation();
+    }
+
+    private Location findSafeLocation(World world) {
+        int min = plugin.getConfig().getInt("min-distance", 300);
+        int max = plugin.getConfig().getInt("max-distance", 2500);
+
+        for (int attempt = 0; attempt < 30; attempt++) {
+            int x = ThreadLocalRandom.current().nextInt(min, max) * (ThreadLocalRandom.current().nextBoolean() ? 1 : -1);
+            int z = ThreadLocalRandom.current().nextInt(min, max) * (ThreadLocalRandom.current().nextBoolean() ? 1 : -1);
+
+            if (world.getEnvironment() == World.Environment.NETHER) {
+                // Nether: scan vertically under the bedrock ceiling
+                for (int y = 32; y < 110; y++) {
+                    Block feet = world.getBlockAt(x, y, z);
+                    Block head = world.getBlockAt(x, y + 1, z);
+                    Block ground = world.getBlockAt(x, y - 1, z);
+
+                    if (feet.isPassable() && head.isPassable()
+                            && ground.getType().isSolid()
+                            && ground.getType() != Material.LAVA) {
+                        return new Location(world, x + 0.5, y, z + 0.5);
+                    }
+                }
+            } else {
+                // Overworld: highest block above ocean and lava
+                int y = world.getHighestBlockYAt(x, z);
+                Block ground = world.getBlockAt(x, y - 1, z);
+                if (ground.getType().isSolid()
+                        && ground.getType() != Material.WATER
+                        && ground.getType() != Material.LAVA) {
+                    return new Location(world, x + 0.5, y, z + 0.5);
+                }
+            }
+        }
+        return null;
+    }
+}
+
+---
+
+File 4: RTPAnimation.java
+
+Save to: src/main/java/com/example/infinityrtp/RTPAnimation.java
+
+package com.example.infinityrtp;
+
+import org.bukkit.ChatColor;
+import org.bukkit.Color;
+import org.bukkit.Location;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.World;
+import org.bukkit.entity.Player;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.util.Vector;
+
+public class RTPAnimation {
+
+    private final InfinityCastleRTP plugin;
+    private final Player player;
+    private final Location destination;
+
+    public RTPAnimation(InfinityCastleRTP plugin, Player player, Location destination) {
+        this.plugin = plugin;
+        this.player = player;
+        this.destination = destination;
+    }
+
+    public void runAnimation() {
+        // Step 1: Upward jump leap
+        player.setVelocity(new Vector(0, 0.9, 0));
+        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.0f, 0.6f);
+        player.playSound(player.getLocation(), Sound.BLOCK_WOODEN_DOOR_OPEN, 1.0f, 0.7f);
+
+        new BukkitRunnable() {
+            int tick = 0;
+            float yaw = player.getLocation().getYaw();
+            float pitch = -10f;
+
+            @Override
+            public void run() {
+                if (!player.isOnline()) {
+                    cancel();
+                    return;
+                }
+
+                tick++;
+
+                // Prevent fall damage during animation
+                player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 40, 4, false, false));
+                player.addPotionEffect(new PotionEffect(PotionEffectType.SLOW_FALLING, 40, 1, false, false));
+
+                Location current = player.getLocation();
+
+                // Rotate body and pitch head down (Demon Slayer dive)
+                yaw += 18.0f;
+                if (tick < 35) {
+                    pitch = Math.min(55f, pitch + 2.5f); // Pitch down
+                } else {
+                    pitch = Math.max(0f, pitch - 2.0f);  // Recover upright
+                }
+
+                Location spinLoc = new Location(current.getWorld(), current.getX(), current.getY(), current.getZ(), yaw, pitch);
+                player.teleport(spinLoc);
+
+                // Spawn rotating rainbow particle rings
+                spawnRainbowRing(current, tick);
+
+                // Biwa / sliding wooden door sounds
+                if (tick % 12 == 0) {
+                    player.playSound(current, Sound.BLOCK_WOODEN_DOOR_CLOSE, 0.9f, 0.9f);
+                    player.playSound(current, Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.5f);
+                }
+
+                // Mid-fall transition: shift to high altitude above target
+                if (tick == 40) {
+                    Location skyDest = destination.clone().add(0, 18, 0);
+                    player.teleport(skyDest);
+                    player.playSound(skyDest, Sound.BLOCK_BEACON_ACTIVATE, 1.0f, 1.4f);
+                }
+
+                // Final landing sequence
+                if (tick >= 75) {
+                    player.teleport(destination);
+                    player.removePotionEffect(PotionEffectType.SLOW_FALLING);
+
+                    // Landing particles and sounds
+                    World world = destination.getWorld();
+                    if (world != null) {
+                        world.spawnParticle(Particle.TOTEM_OF_UNDYING, destination.clone().add(0, 1, 0), 45, 0.5, 0.5, 0.5, 0.25);
+                        world.spawnParticle(Particle.PORTAL, destination.clone().add(0, 1, 0), 30, 0.4, 0.4, 0.4, 0.1);
+                    }
+
+                    player.playSound(destination, Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.3f);
+                    player.playSound(destination, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1.2f, 1.0f);
+
+                    // Show coordinates on screen and in chat
+                    String coordsText = ChatColor.GOLD + "X: " + ChatColor.WHITE + destination.getBlockX()
+                            + ChatColor.GRAY + " | " + ChatColor.GOLD + "Y: " + ChatColor.WHITE + destination.getBlockY()
+                            + ChatColor.GRAY + " | " + ChatColor.GOLD + "Z: " + ChatColor.WHITE + destination.getBlockZ();
+
+                    player.sendTitle(ChatColor.AQUA + "✦ Arrived ✦", coordsText, 10, 50, 20);
+                    player.sendMessage(ChatColor.GREEN + "Teleported safely! Your location: " + coordsText);
+
+                    cancel();
+                }
+            }
+        }.runTaskTimer(plugin, 2L, 1L);
+    }
+
+    private void spawnRainbowRing(Location loc, int tick) {
+        World world = loc.getWorld();
+        if (world == null) return;
+
+        double radius = 1.3;
+        int points = 16;
+        float hue = ((tick * 12) % 360) / 360.0f;
+        java.awt.Color awtColor = java.awt.Color.getHSBColor(hue, 0.95f, 1.0f);
+        Color bukkitColor = Color.fromRGB(awtColor.getRed(), awtColor.getGreen(), awtColor.getBlue());
+
+        for (int i = 0; i < points; i++) {
+            double angle = (2 * Math.PI * i) / points;
+            double x = radius * Math.cos(angle);
+            double z = radius * Math.sin(angle);
+
+            Particle.DustOptions dust = new Particle.DustOptions(bukkitColor, 1.2f);
+            world.spawnParticle(Particle.DUST, loc.clone().add(x, 0.4, z), 1, dust);
+        }
+    }
+}
